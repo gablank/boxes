@@ -80,7 +80,9 @@ The `gablank` in the template is a placeholder/default. After `box init` runs it
 
 ## Tailscale per box
 
-Each box can have its own tailscale node (connecting to a different tailnet) using `unshare_netns = true`. With a private network namespace, the box's user namespace owns that netns, making `CAP_NET_ADMIN` valid for `TUNSETIFF` (TUN device creation).
+Each box can have its own tailscale node (connecting to a different tailnet) using `unshare_netns = true`. The boxes are rootful, so `CAP_NET_ADMIN` inside the container is valid for `TUNSETIFF` (TUN device creation) in the box's own netns.
+
+**A private netns needs a private sysfs too.** distrobox-create bind-mounts the host's `/sys` (`--volume /sys:/sys:rslave`) unless `unshare_devsys` is set. Then `/sys/class/net` shows the host's interfaces, not the box's, and `tailscaled` (1.106+) fails at start with `open /sys/class/net/tailscale0/queues: no such file or directory`. `unshare_devsys = true` makes podman mount a fresh sysfs in the box's netns. It also drops the `/dev` bind and the `/dev/pts` / `/dev/ptmx` volumes in the same branch, and the box needs those (GPU, kvm, fuse), so `additional_flags` re-adds them. These three flags mirror distrobox-create's `unshare_devsys=0` branch; re-check them when the host's distrobox is upgraded. The fresh sysfs lacks the host's `/sys` submounts (efivars, securityfs, bpf, debugfs, tracefs, configfs, pstore, fuse/connections) unless the box's systemd mounts them. `box doctor` flags a mismatch between `/sys/class/net` and the box's netns.
 
 The base image solves the host-socket-shadowing problem (distrobox-init symlinks `/var/run/tailscale/tailscaled.sock` to the host's daemon) **at build time**, not via init_hooks:
 
@@ -92,7 +94,8 @@ See `Containerfile.base` for the wrapper definition. **Per-box `box.toml` only n
 
 ```toml
 unshare_netns = true
-additional_flags = "--security-opt seccomp=unconfined --device /dev/net/tun --cap-add NET_ADMIN --cap-add NET_RAW"
+unshare_devsys = true
+additional_flags = "--security-opt seccomp=unconfined --device /dev/net/tun --cap-add NET_ADMIN --cap-add NET_RAW --volume /dev:/dev:rslave --volume /dev/pts --volume /dev/null:/dev/ptmx"
 
 [[mount-dir]]
 host = "${HOME}/distrobox/<box>/tailscale"

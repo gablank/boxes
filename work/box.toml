@@ -12,7 +12,17 @@ unshare_netns = true
 exported_apps = "google-chrome-stable ghostty blender"
 pre_init_hooks = "export SHELL=/usr/bin/zsh"
 init_hooks = 'rm -f /var/tmp/.${container_user_name}.passwd.initialize && host_hash=$(grep "^${container_user_name}:" /run/host/etc/shadow | cut -d: -f2) && usermod -p "$host_hash" ${container_user_name} && bash /usr/local/share/box-init/init-root.sh ${container_user_name} && su - ${container_user_name} -c "bash /usr/local/share/box-init/init-user.sh"'
-additional_flags = "--security-opt seccomp=unconfined --device /dev/net/tun --cap-add NET_ADMIN --cap-add NET_RAW"
+# unshare_devsys drops distrobox's `--volume /sys:/sys:rslave`, so podman
+# mounts a fresh sysfs that belongs to this box's netns (unshare_netns). With
+# the host's /sys bound in, /sys/class/net lists the HOST's interfaces and
+# tailscaled fails at start: "open /sys/class/net/tailscale0/queues: no such
+# file or directory". unshare_devsys also drops the /dev bind, which the box
+# needs (GPU, kvm, fuse), so the last three additional_flags re-add it. They
+# MIRROR distrobox-create's own unshare_devsys=0 branch (`--volume /dev:/dev:rslave`,
+# then `--volume /dev/pts --volume /dev/null:/dev/ptmx`) — re-check them
+# against distrobox-create when the host's distrobox is upgraded.
+unshare_devsys = true
+additional_flags = "--security-opt seccomp=unconfined --device /dev/net/tun --cap-add NET_ADMIN --cap-add NET_RAW --volume /dev:/dev:rslave --volume /dev/pts --volume /dev/null:/dev/ptmx"
 
 # Directories — auto-created on host by "box assemble", emitted as volume= lines
 [[mount-dir]]

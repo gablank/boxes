@@ -687,6 +687,41 @@ _doctor_check_nix() {
     esac
 }
 
+# A box with its own netns must also have its own sysfs, or /sys/class/net
+# lists the host's interfaces instead of the box's. Nothing errors until a
+# tool looks up its own device there: tailscaled fails at start with
+# "open /sys/class/net/tailscale0/queues: no such file or directory".
+# distrobox bind-mounts the host's /sys unless unshare_devsys is set.
+# /proc/net/dev is scoped to the netns, so it is the ground truth.
+_doctor_check_sysfs_netns() {
+    local box="$1" name="$2" declares_devsys=no state
+    grep -qx 'unshare_devsys = true' "$REPO_ROOT/$box/box.toml" && declares_devsys=yes
+    state="$(_box_exec "$box" "$name" sh -c '
+        netns="$(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d " " | sort | tr "\n" " ")"
+        sysfs="$(ls /sys/class/net | sort | tr "\n" " ")"
+        if [ -z "$netns" ]; then echo unknown
+        elif [ "$netns" = "$sysfs" ]; then echo ok
+        else echo mismatch
+        fi')"
+
+    case "$state:$declares_devsys" in
+        ok:*)
+            _doctor_ok "/sys/class/net matches the box's network namespace"
+            ;;
+        mismatch:no)
+            _doctor_fail "/sys/class/net shows another network namespace's interfaces (host sysfs)"
+            _doctor_hint "Set unshare_devsys = true in $box/box.toml and re-add /dev (see work/box.toml)."
+            ;;
+        mismatch:yes)
+            _doctor_fail "unshare_devsys declared but this container predates it — /sys is the host's"
+            _doctor_hint "Run: box assemble $box"
+            ;;
+        *)
+            _doctor_warn "could not check /sys/class/net"
+            ;;
+    esac
+}
+
 cmd_doctor() {
     local boxes box name status rflag
     if [[ $# -ge 1 ]]; then
@@ -710,6 +745,7 @@ cmd_doctor() {
         _doctor_check_sshd "$box" "$name"
         _doctor_check_editor "$box" "$name"
         _doctor_check_nix "$box" "$name"
+        _doctor_check_sysfs_netns "$box" "$name"
         echo ""
     done
 
