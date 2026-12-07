@@ -282,6 +282,23 @@ RUN host_spawn_version=v1.6.2 && \
     printf '%s  /usr/bin/host-spawn\n' "$host_spawn_sha256" | sha256sum -c - && \
     chmod +x /usr/bin/host-spawn
 
+# host-spawn cwd wrapper: host-spawn sends its working directory to the host
+# unchanged. distrobox-enter starts the shell in /run/host$PWD whenever the
+# host's $PWD is outside the box's home (e.g. entering from ~), and that path
+# does not exist on the host, so every host-spawn call there — the four in
+# distrobox_profile.sh on each login shell — failed with "Failed to start
+# command: Failed to change to directory “/run/host/home/<user>”" and returned
+# empty display variables. /run/host is the host's /, so stripping the prefix
+# names the same directory on the host. A caller's own -cwd still wins (Go's
+# flag package keeps the last value). /usr/local/bin precedes /usr/bin in
+# PATH; the real binary keeps its name, which its argv[0] dispatch needs.
+RUN printf '%s\n' '#!/bin/sh' \
+        'case "$PWD" in' \
+        '    /run/host/*) exec /usr/bin/host-spawn -cwd "${PWD#/run/host}" "$@" ;;' \
+        'esac' \
+        'exec /usr/bin/host-spawn "$@"' > /usr/local/bin/host-spawn && \
+    chmod +x /usr/local/bin/host-spawn
+
 # Chrome wrapper: desktop-launched apps (distrobox-export) bypass shell init
 # and PAM, so DBUS_SESSION_BUS_ADDRESS from /etc/environment is never set.
 # This wrapper sources /etc/environment before exec'ing Chrome so screen
