@@ -28,11 +28,17 @@ RUN pacman -Syu --noconfirm --needed glab fuse2 firefox obsidian openai-codex \
 # is rebuilt every recreate rather than drifting in the writable layer.
 # The package never creates /nix/store, and every nix command fails without it
 # ("opening file /nix/store: No such file or directory"). It can't be made here
-# either: the empty host mount hides the image's /nix. A tmpfiles.d entry makes
-# it at boot, after the mount, before sockets.target starts the daemon socket.
+# either: the empty host mount hides the image's /nix. A tmpfiles.d entry says
+# what to create, but distrobox's entrypoint masks every systemd-tmpfiles* unit
+# at each start, so nothing applies it at boot. An ExecStartPre on the daemon
+# socket runs systemd-tmpfiles on just that file, after the mount and before
+# any nix command can reach the daemon. Idempotent; the binary is not masked.
 # Keep in sync with work/Containerfile.
 RUN printf '\nexperimental-features = nix-command flakes\n' >> /etc/nix/nix.conf && \
     printf 'd /nix/store 1775 root nixbld -\n' > /etc/tmpfiles.d/box-nix-store.conf && \
+    mkdir -p /etc/systemd/system/nix-daemon.socket.d && \
+    printf '[Socket]\nExecStartPre=/usr/bin/systemd-tmpfiles --create /etc/tmpfiles.d/box-nix-store.conf\n' \
+        > /etc/systemd/system/nix-daemon.socket.d/box-nix-store.conf && \
     systemctl enable nix-daemon.socket
 
 # MCP for Blender (github.com/ahujasid/blender-mcp), pinned. One PyPI release
